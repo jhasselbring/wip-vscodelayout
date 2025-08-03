@@ -1,185 +1,388 @@
-import React, { useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import React, { useEffect, useState, useRef } from 'react';
 import styled from 'styled-components';
-import {
-  PanelGroup,
-  Panel,
-  PanelResizeHandle,
-} from 'react-resizable-panels';
-
-const headerHeight = 56;
-const footerHeight = 31;
-const navWidth = 56;
-const mainHeight = `calc(100vh - ${headerHeight}px - ${footerHeight}px)`;
-const appBackgroundColor = '#252a38';
-const appSectionBackgroundColor = '#171b26';
 
 const StyledHeader = styled.header`
-  background-color: #252a38;
-  color: white;
-  height: ${headerHeight}px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
 `;
-
-const StyledFooter = styled.footer`
-  background-color: #353b4b;
-  color: white;
-  height: ${footerHeight}px;
+const StyledHeaderShadow = styled.header`
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
 `;
 
 const StyledMain = styled.main`
-  height: ${mainHeight};
-  width: 100%;
-  display: flex;
-`;
-
-const StyledNav = styled.nav`
-  background-color: ${appBackgroundColor};
-  color: white;
-  width: ${navWidth}px;
-`;
-
-const PanelWrapper = styled.div`
-  height: 100%;
-  background-color: inherit;
-  overflow: auto;
-  border-radius: 4px;
-`;
-
-const LeftDrawer = styled(PanelWrapper)`
-  background-color: ${appSectionBackgroundColor};
-`;
-
-const EditorArea = styled(PanelWrapper)`
-  background-color: #171b26;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
+  height: calc(100vh - 60px);
+  margin: 0;
   padding: 0;
-`;
+  box-sizing: border-box;
+  overflow: hidden;
+  display: flex;
 
-const EditorPanel = styled.div`
-  background-color: ${appSectionBackgroundColor};
-  padding: 1rem;
-  color: white;
-  height: 100%;
-`;
-
-const ConsolePanel = styled.div`
-  background-color: #111;
-  padding: 1rem;
-  color: white;
-  height: 100%;
-`;
-
-const RightDrawer = styled(PanelWrapper)`
-  background-color: ${appSectionBackgroundColor};
-`;
-
-const ResizeHandle = styled(PanelResizeHandle)`
-  background-color: #252a38;
-  cursor: col-resize;
-  width: 4px;
-  &:hover {
-    background-color: #666;
+  nav {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    overflow: hidden;
   }
-`;
 
-const VerticalResizeHandle = styled(PanelResizeHandle)`
-  height: 4px;
-  background-color: #252a38;
-  cursor: row-resize;
-  &:hover {
-    background-color: #666;
-  }
-`;
+  editor-group {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    width: 100%;
+    overflow: hidden;
 
-function Layout({ layoutConfig = {} }) {
-  const [defaultLayout, setDefaultLayout] = useState(undefined);
-  const storageKey = 'editor-panel-layout';
+    primary-drawer,
+    secondary-drawer {
+      height: 100%;
+      overflow: hidden;
+    }
 
-  useEffect(() => {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      try {
-        setDefaultLayout(JSON.parse(saved));
-      } catch {
-        // fallback to default layout
+    editors-container {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+
+      editor-window {
+        overflow: auto;
+        /* height set dynamically */
+      }
+
+      .horizontal-resizer {
+        height: 5px;
+        background: rgba(255, 255, 255, 0.05);
+        cursor: row-resize;
+        z-index: 1;
+        user-select: none;
+      }
+
+      .horizontal-resizer:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      console-window {
+        overflow: hidden;
+        /* height set dynamically */
       }
     }
-  }, []);
 
-  const handleSaveLayout = (sizes) => {
-    localStorage.setItem(storageKey, JSON.stringify(sizes));
-  };
+    .resizer {
+      width: 5px;
+      background: rgba(255, 255, 255, 0.05);
+      cursor: col-resize;
+      z-index: 1;
+      user-select: none;
+    }
+
+    .resizer:hover {
+      background: rgba(255, 255, 255, 0.1);
+    }
+  }
+`;
+
+const StyledFooter = styled.footer`
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+`;
+
+const ModalOverlay = styled.div`
+  position: absolute;
+  top: 30px; /* below header (header+shadow = 30px) */
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 999; /* below header (1000), above everything else */
+  background: rgba(20, 20, 30, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+`;
+
+export default function Layout({
+  layoutConfig = {},
+  drawerState = { isPrimaryDrawerOpen: false, isSecondaryDrawerOpen: false, isConsoleOpen: false },
+}) {
+  const primaryDrawerRef = useRef(null);
+  const secondaryDrawerRef = useRef(null);
+  const editorGroupRef = useRef(null);
+  const editorsRef = useRef(null);
+  const editorWindowRef = useRef(null);
+  const consoleWindowRef = useRef(null);
+
+  // Initialize drawer widths from localStorage or default 200px
+  const [drawerWidths, setDrawerWidths] = useState(() => ({
+    left: parseInt(localStorage.getItem('layout2-primary-drawer-width') || '200', 10),
+    right: parseInt(localStorage.getItem('layout2-secondary-drawer-width') || '200', 10),
+  }));
+
+  // Initialize editor window height percentage from localStorage or default 70%
+  const [editorHeightPercent, setEditorHeightPercent] = useState(() => {
+    const stored = localStorage.getItem('layout2-editor-height-percent');
+    if (stored) {
+      const val = parseFloat(stored);
+      if (!isNaN(val)) return val;
+    }
+    return 70;
+  });
+
+  // Set explicit heights on editor-window and console-window refs after render
+  useEffect(() => {
+    if (editorsRef.current && editorWindowRef.current && consoleWindowRef.current) {
+      const totalHeight = editorsRef.current.clientHeight;
+      const editorHeightPx = (editorHeightPercent / 100) * totalHeight;
+      const consoleHeightPx = totalHeight - editorHeightPx;
+
+      editorWindowRef.current.style.height = `${editorHeightPx}px`;
+      consoleWindowRef.current.style.height = `${consoleHeightPx}px`;
+    }
+  }, [editorHeightPercent]);
+
+  useEffect(() => {
+    const editorGroup = editorGroupRef.current;
+    const editorsContainer = editorsRef.current;
+
+    if (!editorGroup || !editorsContainer) return;
+
+    // Left and right drawer resizers
+    const leftResizer = editorGroup.querySelector('.resizer[data-position="left"]');
+    const rightResizer = editorGroup.querySelector('.resizer[data-position="right"]');
+
+    // Horizontal resizer for vertical resizing (editor-console)
+    const horizontalResizer = editorsContainer.querySelector('.horizontal-resizer');
+
+    // Helper for drawer resizing (left/right)
+    const createMouseDownHandler = (direction) => (e) => {
+      e.preventDefault();
+      const isLeft = direction === 'left';
+      const drawer = isLeft ? primaryDrawerRef.current : secondaryDrawerRef.current;
+      const startX = e.clientX;
+      const startWidth = drawer.offsetWidth;
+
+      const onMouseMove = (e) => {
+        const dx = e.clientX - startX;
+        const newWidth = isLeft ? startWidth + dx : startWidth - dx;
+        drawer.style.width = `${Math.max(0, newWidth)}px`;
+      };
+
+      const onMouseUp = (e) => {
+        const dx = e.clientX - startX;
+        const newWidth = isLeft ? startWidth + dx : startWidth - dx;
+        const width = Math.max(0, newWidth);
+
+        const key = isLeft ? 'layout2-primary-drawer-width' : 'layout2-secondary-drawer-width';
+        localStorage.setItem(key, width.toString());
+
+        setDrawerWidths((prev) => ({
+          ...prev,
+          [isLeft ? 'left' : 'right']: width,
+        }));
+
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+      };
+
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
+    };
+
+    // Mouse down handler for vertical resize between editor and console
+    const onHorizontalResizerMouseDown = (e) => {
+      e.preventDefault();
+
+      if (!editorsContainer || !editorWindowRef.current || !consoleWindowRef.current) return;
+
+      const totalHeight = editorsContainer.clientHeight;
+      const startY = e.clientY;
+      const startEditorHeight = editorWindowRef.current.offsetHeight;
+
+      // Keep track of height percent locally during drag
+      let newEditorHeightPercent = editorHeightPercent;
+
+      const onMouseMove = (e) => {
+        const dy = e.clientY - startY;
+        let newEditorHeight = startEditorHeight + dy;
+
+        // Clamp height between 0 and totalHeight
+        newEditorHeight = Math.max(0, Math.min(newEditorHeight, totalHeight));
+
+        newEditorHeightPercent = (newEditorHeight / totalHeight) * 100;
+
+        setEditorHeightPercent(newEditorHeightPercent);
+
+        editorWindowRef.current.style.height = `${newEditorHeight}px`;
+        consoleWindowRef.current.style.height = `${totalHeight - newEditorHeight}px`;
+      };
+
+      const onMouseUp = (e) => {
+        // Persist final size in localStorage from local variable, not state
+        localStorage.setItem('layout2-editor-height-percent', newEditorHeightPercent.toString());
+
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+      };
+
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
+    };
+
+    leftResizer?.addEventListener('mousedown', createMouseDownHandler('left'));
+    rightResizer?.addEventListener('mousedown', createMouseDownHandler('right'));
+    horizontalResizer?.addEventListener('mousedown', onHorizontalResizerMouseDown);
+
+    return () => {
+      leftResizer?.removeEventListener('mousedown', createMouseDownHandler('left'));
+      rightResizer?.removeEventListener('mousedown', createMouseDownHandler('right'));
+      horizontalResizer?.removeEventListener('mousedown', onHorizontalResizerMouseDown);
+    };
+  }, [editorHeightPercent]);
+
+  useEffect(() => {
+    if (!primaryDrawerRef.current) return;
+
+    if (!drawerState.isPrimaryDrawerOpen) {
+      // Collapse, but do NOT overwrite stored width
+      primaryDrawerRef.current.style.width = '0px';
+      setDrawerWidths((prev) => ({ ...prev, left: 0 }));
+    } else {
+      // Restore to previous width (fallback to 200 if not set)
+      const storedWidth = parseInt(localStorage.getItem('layout2-primary-drawer-width') || '200', 10);
+      const width = storedWidth > 0 ? storedWidth : 200;
+
+      primaryDrawerRef.current.style.width = `${width}px`;
+      setDrawerWidths((prev) => ({ ...prev, left: width }));
+    }
+  }, [drawerState.isPrimaryDrawerOpen]);
+
+  useEffect(() => {
+    if (!secondaryDrawerRef.current) return;
+
+    if (!drawerState.isSecondaryDrawerOpen) {
+      // Collapse, but do NOT overwrite stored width
+      secondaryDrawerRef.current.style.width = '0px';
+      setDrawerWidths((prev) => ({ ...prev, right: 0 }));
+    } else {
+      // Restore to previous width (fallback to 200 if not set)
+      const storedWidth = parseInt(localStorage.getItem('layout2-secondary-drawer-width') || '200', 10);
+      const width = storedWidth > 0 ? storedWidth : 200;
+
+      secondaryDrawerRef.current.style.width = `${width}px`;
+      setDrawerWidths((prev) => ({ ...prev, right: width }));
+    }
+  }, [drawerState.isSecondaryDrawerOpen]);
+
+  useEffect(() => {
+    const editorsEl = editorsRef.current;
+    const editorEl = editorWindowRef.current;
+    const consoleEl = consoleWindowRef.current;
+
+    if (!editorsEl || !editorEl || !consoleEl) return;
+
+    const editorsHeight = editorsEl.clientHeight;
+
+    if (!drawerState.isConsoleOpen) {
+      // Collapse console
+      consoleEl.style.height = '0px';
+      editorEl.style.height = `${editorsHeight}px`;
+      // Do NOT overwrite the stored percent!
+      setEditorHeightPercent(100);
+    } else {
+      // Restore previous height percent
+      requestAnimationFrame(() => {
+        // Use the last stored percent, but if it's 100, fallback to 70
+        let storedPercent = parseFloat(localStorage.getItem('layout2-editor-height-percent') || '70');
+        if (storedPercent === 100) storedPercent = 70;
+        const newEditorHeight = (storedPercent / 100) * editorsHeight;
+        const newConsoleHeight = editorsHeight - newEditorHeight;
+
+        editorEl.style.height = `${newEditorHeight}px`;
+        consoleEl.style.height = `${newConsoleHeight}px`;
+
+        setEditorHeightPercent(storedPercent);
+      });
+    }
+  }, [drawerState.isConsoleOpen]);
+
+
+  const ModalComponent = layoutConfig?.components?.Modal;
 
   return (
-    <div>
-      <StyledHeader>
-        {layoutConfig?.components?.Header ? (
-          <layoutConfig.components.Header />
-        ) : (
-          <div style={{ color: 'white', padding: '1rem' }}>
-            Please provide <code>components.Header</code> to customize this component to the Layout component.
-          </div>
-        )}
-      </StyledHeader>
+    <div data-component_dir="src/renderer/components/Layout.jsx">
+      <StyledHeader style={layoutConfig?.components?.styles?.Header}> {renderSection(layoutConfig?.components, 'Header')} </StyledHeader>
 
-      <StyledMain>
-        <StyledNav>
-          {layoutConfig?.components?.Nav ? (
-            <layoutConfig.components.Nav />
-          ) : (
-            <div style={{ color: 'white', padding: '1rem' }}>
-              Please provide <code>components.Nav</code> to customize this component to the Layout component.
-            </div>
-          )}
-        </StyledNav>
-        <PanelGroup
-          direction="horizontal"
-          autoSaveId="main-panels"
-          onLayout={handleSaveLayout}
-        >
-          <Panel minSize={1} defaultSize={15}>
-            <LeftDrawer>
-              <Outlet />
-            </LeftDrawer>
-          </Panel>
+      <StyledHeaderShadow style={layoutConfig?.components?.styles?.Header}></StyledHeaderShadow>
 
-          <ResizeHandle />
+      {ModalComponent && (
+        <ModalOverlay>
+          <ModalComponent />
+        </ModalOverlay>
+      )}
 
-          <Panel minSize={1}>
-            <EditorArea>
-              <PanelGroup direction="vertical">
-                <Panel minSize={20}>
-                  <EditorPanel id="editors">
-                    {layoutConfig?.components?.Editor ? (
-                      <layoutConfig.components.Editor />
-                    ) : (
-                      <div style={{ color: 'white', padding: '1rem' }}>
-                        Please provide <code>components.Editor</code> to customize this component to the Layout component.
-                      </div>
-                    )}
-                  </EditorPanel>
-                </Panel>
-                <VerticalResizeHandle />
-                <Panel minSize={10}>
-                  <ConsolePanel id="console" className="console-area">Console Area</ConsolePanel>
-                </Panel>
-              </PanelGroup>
-            </EditorArea>
-          </Panel>
+      <StyledMain style={layoutConfig?.components?.styles?.Main}>
 
-          <ResizeHandle />
+        <nav style={layoutConfig?.components?.styles?.Nav}>{renderSection(layoutConfig?.components, 'Nav')}</nav>
 
-          <Panel minSize={1} defaultSize={15}>
-            <RightDrawer>Right Aside</RightDrawer>
-          </Panel>
-        </PanelGroup>
+        <editor-group style={layoutConfig?.components?.styles?.EditorGroup} ref={editorGroupRef}>
+
+          <primary-drawer ref={primaryDrawerRef} style={{ width: `${drawerWidths.left}px`, ...(layoutConfig?.components?.styles?.PrimaryDrawer || {}) }}>
+
+            {renderSection(layoutConfig?.components, 'PrimaryDrawer')}
+
+          </primary-drawer>
+
+          <div style={layoutConfig?.components?.styles?.VerticalResizer} className="resizer" data-position="left" />
+
+          <editors-container ref={editorsRef} style={layoutConfig?.components?.styles?.EditorsContainer}>
+            
+            <editor-window ref={editorWindowRef} style={layoutConfig?.components?.styles?.EditorWindow}> {renderSection(layoutConfig?.components, 'EditorWindow')} </editor-window>
+
+            <div style={layoutConfig?.components?.styles?.HorizontalResizer} className="horizontal-resizer" />
+
+            <console-window ref={consoleWindowRef} style={layoutConfig?.components?.styles?.Console}> {renderSection(layoutConfig?.components, 'ConsoleWindow')} </console-window>
+
+          </editors-container>
+
+          <div style={layoutConfig?.components?.styles?.VerticalResizer} className="resizer" data-position="right" />
+
+          <secondary-drawer ref={secondaryDrawerRef} style={{ width: `${drawerWidths.right}px`, ...(layoutConfig?.components?.styles?.SecondaryDrawer || {}) }}> {renderSection(layoutConfig?.components, 'SecondaryDrawer')} </secondary-drawer>
+        
+        </editor-group>
+        
       </StyledMain>
 
-      <StyledFooter>Footer Content</StyledFooter>
+      <StyledFooter style={layoutConfig?.components?.styles?.Footer}> {renderSection(layoutConfig?.components, 'Footer')} </StyledFooter>
     </div>
   );
-}
+};
 
-export default Layout;
+function renderSection(components, section) {
+  const SectionComponent = components?.[section];
+  const sectionStyles = components?.styles?.[section];
+  if (!SectionComponent) {
+    return (
+      <div style={{ color: 'white', padding: 0 }}>
+        Please provide <code>components.{section}</code> to customize this component to the Layout component.
+      </div>
+    );
+  }
+  return (
+    <SectionComponent
+      className="section-component"
+      {...(sectionStyles ? { style: sectionStyles } : {})}
+    />
+  );
+}
